@@ -160,3 +160,8 @@ RetroProxy output with JavaScript off, and the same with CSS off too.
 | `CHROMIUM_PATH` | (Playwright's) | Use a different Chromium binary      |
 | `MAX_GAP`     | `48`       | Tallest empty gap kept between rows (px); taller gaps are usually removed ads |
 | `RP_DEBUG`    | (off)      | Folder to save what was measured on each page; read it with `node tools/debug-summary.mjs <file>` |
+
+## License
+
+RetroProxy is free software under the GNU General Public License, version 3
+or (at your option) any later version. See [LICENSE](LICENSE).

@@ -8,7 +8,7 @@
     "test:screens": "node tools/screenshot-test.mjs"
   },
   "author": "",
-  "license": "ISC",
+  "license": "GPL-3.0-or-later",
   "dependencies": {
     "cheerio": "^1.2.0",
     "playwright": "^1.65.2"
