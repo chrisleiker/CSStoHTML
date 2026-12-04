@@ -13,6 +13,7 @@ services:
     environment:
       MAX_RENDERS: "4"    # pages converted at once; use 2 on a small NAS
       CACHE_TTL: "120"
+      # SITE_LAYOUT: "en.wikipedia.org=clean, example.com=raw"   # per-site modes: tables, clean or raw
     deploy:
       resources:
         limits:

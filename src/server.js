@@ -7,14 +7,18 @@
 import http from 'node:http';
 import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
-import { rewriteHtml } from './rewrite-html.js';
+import { rewriteHtml, rewriteHtmlRaw } from './rewrite-html.js';
 import { rewriteCssUrls, toClientUrl } from './urls.js';
 import { isBlocked } from './blocklist.js';
 import { renderToTables, getRaster } from './render.js';
+import { makeSiteLayout } from './sites.js';
+import { convertibleKind, mightBeMislabelled, sniffKind, convertImage } from './images.js';
 
 // LAYOUT=tables (default): rebuild pages as HTML 4 tables via headless Chromium.
 // LAYOUT=clean: only clean up the original HTML (step 1 behaviour).
-const LAYOUT = process.env.LAYOUT || 'tables';
+// LAYOUT=raw: only point links back at the proxy; scripts are kept.
+// SITE_LAYOUT picks a different mode per site, e.g. "wikipedia.org=clean".
+const siteLayout = makeSiteLayout(process.env.LAYOUT || 'tables', process.env.SITE_LAYOUT);
 const MAX_RENDERS = Number(process.env.MAX_RENDERS || 4);
 
 // Converted pages are kept for a short while, so Back, Reload and several
@@ -141,7 +145,14 @@ choose <b>Manual proxy configuration</b>, and set <b>HTTP Proxy</b> to <tt>${esc
 port <tt>${PORT}</tt>. Leave the SSL proxy empty.</p>
 <p>Then type addresses starting with <tt>http://</tt> (for example <tt>http://en.wikipedia.org/</tt>).
 The proxy fetches the secure version for you.</p>
-<form method="get" action="/"><input name="url" size="50"> <input type="submit" value="Go"></form>`
+<form method="get" action="/"><input name="url" size="50"> <input type="submit" value="Go"></form>
+<p>Pages are converted as <b>${siteLayout.fallback}</b>${
+      siteLayout.rules.length
+        ? ', except:</p><ul>' +
+          siteLayout.rules.map((r) => `<li><tt>${escapeHtml(r.domain)}</tt>: ${r.mode}</li>`).join('') +
+          '</ul>'
+        : '.</p>'
+    }`
   );
 }
 
@@ -241,8 +252,9 @@ async function handle(req, res) {
 
   if (type.includes('text/html') || type.includes('application/xhtml')) {
     const bytes = new Uint8Array(await up.arrayBuffer());
+    const mode = siteLayout.modeFor(upstreamUrl);
     let html = null;
-    if (LAYOUT === 'tables' && up.status === 200) {
+    if (mode === 'tables' && up.status === 200) {
       try {
         const t0 = Date.now();
         const job = (cacheKey && inFlight.get(cacheKey)) ||
@@ -266,7 +278,10 @@ async function handle(req, res) {
         log('render failed, using cleaned HTML:', err.message.split('\n')[0]);
       }
     }
-    if (!html) html = rewriteHtml(decode(bytes, detectCharset(type, bytes)), upstreamUrl);
+    if (!html) {
+      const text = decode(bytes, detectCharset(type, bytes));
+      html = mode === 'raw' ? rewriteHtmlRaw(text, upstreamUrl) : rewriteHtml(text, upstreamUrl);
+    }
     headers['content-type'] = 'text/html; charset=utf-8';
     delete headers.etag;
     if (cacheKey && up.status === 200) {
@@ -283,11 +298,46 @@ async function handle(req, res) {
     return sendText(req, res, up.status, headers, css);
   }
 
-  // Scripts are never run, so don't bother sending them.
-  if (type.includes('javascript') || type.includes('ecmascript')) {
+  // Scripts are never run, so don't bother sending them, unless the page
+  // asking for them is on a site in raw mode.
+  const referer = req.headers.referer || '';
+  const rawPage = referer && siteLayout.modeFor(referer) === 'raw';
+  if ((type.includes('javascript') || type.includes('ecmascript')) && !rawPage) {
     await up.body.cancel();
     res.writeHead(204);
     return res.end();
+  }
+
+  // WebP, AVIF and SVG on their own (not inside a rebuilt page): Netscape
+  // can't show them, so re-encode them as JPEG or PNG.
+  let kind = up.status === 200 ? convertibleKind(type, upstreamUrl) : null;
+  if (!kind && up.status === 200 && mightBeMislabelled(type, Number(up.headers.get('content-length')))) {
+    kind = 'sniff';
+  }
+  if (kind) {
+    const bytes = new Uint8Array(await up.arrayBuffer());
+    if (kind === 'sniff') kind = sniffKind(bytes);
+    let out = null;
+    if (kind) {
+      try {
+        const t0 = Date.now();
+        const etag = up.headers.get('etag') || '';
+        out = await convertImage(bytes, kind, etag ? upstreamUrl + '\n' + etag : null);
+        log('image', kind, `-> ${out.type.slice(6)} ${out.w}x${out.h}`, `${Date.now() - t0}ms`, clientUrl.slice(0, 100));
+      } catch (err) {
+        log('image conversion failed, sending original:', err.message.split('\n')[0]);
+      }
+    }
+    if (out) {
+      for (const h of ['etag', 'last-modified', 'content-disposition', 'vary']) delete headers[h];
+      headers['content-type'] = out.type;
+      headers['content-length'] = out.buf.length;
+      res.writeHead(200, headers);
+      return res.end(out.buf);
+    }
+    headers['content-length'] = bytes.length;
+    res.writeHead(up.status, headers);
+    return res.end(bytes);
   }
 
   res.writeHead(up.status, headers);
@@ -313,4 +363,8 @@ server.on('connect', (req, socket) => {
   socket.end('HTTP/1.1 405 Use http:// addresses with RetroProxy\r\nConnection: close\r\n\r\n');
 });
 
-server.listen(PORT, HOST, () => log(`RetroProxy listening on http://${HOST}:${PORT}`));
+server.listen(PORT, HOST, () => {
+  log(`RetroProxy listening on http://${HOST}:${PORT}, layout ${siteLayout.fallback}`);
+  for (const r of siteLayout.rules) log(`  ${r.domain}: ${r.mode}`);
+  if (siteLayout.errors.length) log('SITE_LAYOUT entries not understood (use domain=tables|clean|raw):', siteLayout.errors.join(' '));
+});

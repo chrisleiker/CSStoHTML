@@ -127,3 +127,67 @@ export function rewriteHtml(html, pageUrl) {
 
   return $.html();
 }
+
+// "raw" mode: keep the page as the site sent it, scripts included, and only
+// make links, images, forms and frames point at http:// so they come back
+// through the proxy. Content-Security-Policy is removed because it would
+// block the http:// versions of the page's own files.
+const RAW_URL_ATTRS = {
+  ...URL_ATTRS,
+  script: ['src'],
+  iframe: ['src'],
+  embed: ['src'],
+  source: ['src'],
+  audio: ['src'],
+  video: ['src', 'poster'],
+  object: ['data'],
+};
+
+export function rewriteHtmlRaw(html, pageUrl) {
+  const $ = cheerio.load(html, { decodeEntities: false });
+  let base = pageUrl;
+  const baseHref = $('base[href]').attr('href');
+  if (baseHref) {
+    try {
+      base = new URL(baseHref, pageUrl).href;
+    } catch {}
+  }
+  $('base').remove();
+  $('meta[http-equiv="Content-Security-Policy" i], meta[http-equiv="content-type" i], meta[charset]').remove();
+  $('script[integrity], link[integrity]').removeAttr('integrity');
+
+  $('*').each((_, el) => {
+    const node = $(el);
+    const attrs = el.attribs || {};
+    for (const name of RAW_URL_ATTRS[el.tagName] || []) {
+      if (attrs[name] != null) node.attr(name, toClientUrl(attrs[name], base));
+    }
+    for (const name of ['srcset', 'data-srcset']) {
+      if (attrs[name]) {
+        node.attr(
+          name,
+          attrs[name]
+            .split(/,(?=\s*\S)/)
+            .map((part) => {
+              const [u, ...rest] = part.trim().split(/\s+/);
+              return [toClientUrl(u, base), ...rest].join(' ');
+            })
+            .join(', ')
+        );
+      }
+    }
+    if (attrs.style && attrs.style.includes('url(')) node.attr('style', rewriteCssUrls(attrs.style, base));
+    if (el.tagName === 'form' && attrs.action == null) node.attr('action', toClientUrl(pageUrl, base));
+  });
+  $('style').each((_, el) => {
+    $(el).text(rewriteCssUrls($(el).text(), base));
+  });
+
+  let head = $('head');
+  if (!head.length) {
+    $('html').prepend('<head></head>');
+    head = $('head');
+  }
+  head.prepend('<meta http-equiv="Content-Type" content="text/html; charset=utf-8">');
+  return $.html();
+}

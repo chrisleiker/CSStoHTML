@@ -130,6 +130,37 @@ Opening `http://<proxy-ip>:8080/` directly shows a help page with an address box
 
 Set `LAYOUT=clean` to skip the table rebuild and only clean up the HTML.
 
+## Per-site settings
+
+`SITE_LAYOUT` picks how each site is converted, overriding `LAYOUT`:
+
+```sh
+SITE_LAYOUT="en.wikipedia.org=clean, oldsite.example=raw, news.ycombinator.com=tables"
+```
+
+| Mode     | What Netscape gets |
+|----------|--------------------|
+| `tables` | the page rebuilt as HTML 4 tables in headless Chromium (the default) |
+| `clean`  | the site's own HTML with scripts, trackers and event handlers removed |
+| `raw`    | the site's own HTML and scripts untouched, except that every link, image, script and form goes through the proxy (`https://` becomes `http://`) |
+
+A rule for `example.com` covers `www.example.com` and every other subdomain,
+and the most specific rule wins. Use `clean` for simple sites the table
+rebuild handles badly, and `raw` for old-style sites that already work in
+Netscape 7 or that need their scripts. Opening the proxy's own address
+(`http://<proxy-ip>:8080/`) lists the rules in use, and the log shows any
+entry it didn't understand.
+
+## Images opened on their own
+
+Netscape 7 can't show WebP, AVIF or SVG. Inside a page rebuilt as tables
+those are already redrawn; any other time one passes through the proxy (you
+open it directly, follow a link to it, or a `clean`/`raw` page uses it) it is
+re-encoded: JPEG for opaque pictures, PNG for ones with transparency and for
+SVG. Pictures larger than `MAX_IMAGE_DIM` (1600 px) on their longest side are
+scaled down. Files labelled as JPEG or PNG but really WebP or AVIF are caught
+by their first bytes. If an image can't be decoded, the original is sent.
+
 ## Screenshot test
 
 ```sh
@@ -151,13 +182,16 @@ RetroProxy output with JavaScript off, and the same with CSS off too.
 | `HOST`        | `0.0.0.0`  | Interface to listen on                      |
 | `TIMEOUT_MS`  | `30000`    | Upstream request timeout                    |
 | `UPSTREAM_UA` | modern Chrome | User-Agent sent to websites              |
-| `LAYOUT`      | `tables`   | `tables` rebuilds pages as tables; `clean` only cleans HTML |
+| `LAYOUT`      | `tables`   | Mode for sites without a `SITE_LAYOUT` rule: `tables`, `clean` or `raw` |
 | `PAGE_WIDTH`  | `1024`     | Width of the rebuilt page in pixels          |
 | `MAX_RENDERS` | `4`        | Pages converted at the same time             |
 | `CACHE_TTL`   | `120`      | Seconds to keep converted pages (0 = off)    |
 | `MAX_RASTERS` | `200`      | Images re-encoded per page                   |
 | `JPEG_QUALITY` | `70`      | Quality of re-encoded photos                 |
 | `CHROMIUM_PATH` | (Playwright's) | Use a different Chromium binary      |
+| `SITE_LAYOUT` | (none)    | Per-site modes, e.g. `wikipedia.org=clean, example.com=raw` (see above) |
+| `CONVERT_IMAGES` | `on`   | `off` sends WebP, AVIF and SVG files unchanged |
+| `MAX_IMAGE_DIM` | `1600`  | Longest side of a converted image, in pixels |
 | `MAX_GAP`     | `48`       | Tallest empty gap kept between rows (px); taller gaps are usually removed ads |
 | `RP_DEBUG`    | (off)      | Folder to save what was measured on each page; read it with `node tools/debug-summary.mjs <file>` |
 
