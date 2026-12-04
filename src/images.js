@@ -156,7 +156,7 @@ export async function convertImage(bytes, kind, cacheKey) {
   if (bytes.length > MAX_INPUT) return null;
   const key = cacheKey || createHash('sha1').update(bytes).digest('hex');
   const hit = cacheGet(key);
-  if (hit) return hit;
+  if (hit) return { ...hit, cached: true };
   const isSvg = kind === 'svg';
   const fallback = isSvg ? svgSize(Buffer.from(bytes).toString('utf-8')) : { w: 0, h: 0 };
   const result = await withSlot(async () => {

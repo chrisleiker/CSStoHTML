@@ -323,7 +323,7 @@ async function handle(req, res) {
         const t0 = Date.now();
         const etag = up.headers.get('etag') || '';
         out = await convertImage(bytes, kind, etag ? upstreamUrl + '\n' + etag : null);
-        log('image', kind, `-> ${out.type.slice(6)} ${out.w}x${out.h}`, `${Date.now() - t0}ms`, clientUrl.slice(0, 100));
+        log('image', kind, `-> ${out.type.slice(6)} ${out.w}x${out.h}`, out.cached ? 'cache' : `${Date.now() - t0}ms`, clientUrl.slice(0, 100));
       } catch (err) {
         log('image conversion failed, sending original:', err.message.split('\n')[0]);
       }
