@@ -1,0 +1,17 @@
+# Start with:  docker compose up -d
+# Then point Netscape 7's HTTP proxy at this computer's IP, port 8080.
+services:
+  retroproxy:
+    build: .
+    image: retroproxy:latest   # or ghcr.io/chrisleiker/csstohtml:latest to skip building
+    container_name: retroproxy
+    ports:
+      - "${RP_PORT:-8080}:8080"   # RP_PORT=3128 docker compose up -d to use another port
+    init: true          # reaps Chromium's child processes
+    shm_size: "1gb"     # Chromium needs more shared memory than Docker's 64 MB default
+    restart: unless-stopped
+    environment:
+      MAX_RENDERS: "4"
+      CACHE_TTL: "120"
+      # LAYOUT: clean       # skip the table rebuild
+      # PAGE_WIDTH: "1024"

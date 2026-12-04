@@ -1,0 +1,20 @@
+# TrueNAS SCALE 24.10 or later: Apps > Discover Apps > Custom App >
+# Install via YAML, then paste this file. Netscape's HTTP proxy is then
+# the NAS's IP address, port 8080.
+services:
+  retroproxy:
+    image: ghcr.io/chrisleiker/csstohtml:latest
+    container_name: retroproxy
+    ports:
+      - "8080:8080"       # change the left number if 8080 is taken on the NAS
+    init: true            # reaps Chromium's child processes
+    shm_size: "1gb"       # Chromium needs more shared memory than Docker's 64 MB default
+    restart: unless-stopped
+    environment:
+      MAX_RENDERS: "4"    # pages converted at once; use 2 on a small NAS
+      CACHE_TTL: "120"
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 4g      # each page in Chromium can use 300-500 MB
