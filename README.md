@@ -49,8 +49,10 @@ Actions (`.github/workflows/docker.yml`) on every push to `main`. Tag a
 release `v1.2.0` to also publish `ghcr.io/chrisleiker/csstohtml:1.2.0`.
 
 `--shm-size=1g` matters: Chromium crashes on big pages with Docker's default
-64 MB of shared memory. The image is about 1 GB to download (Chromium and its
-libraries) and runs as an unprivileged user.
+64 MB of shared memory. The image holds only Node, Chromium's headless shell
+and a few fonts, and runs as an unprivileged user. It ships Latin fonts and
+emoji; for Chinese, Japanese or Korean pages build it with
+`docker build --build-arg EXTRA_FONTS="fonts-wqy-zenhei" .`
 
 ## Run it on TrueNAS
 
@@ -158,3 +160,8 @@ RetroProxy output with JavaScript off, and the same with CSS off too.
 | `CHROMIUM_PATH` | (Playwright's) | Use a different Chromium binary      |
 | `MAX_GAP`     | `48`       | Tallest empty gap kept between rows (px); taller gaps are usually removed ads |
 | `RP_DEBUG`    | (off)      | Folder to save what was measured on each page; read it with `node tools/debug-summary.mjs <file>` |
+
+## License
+
+RetroProxy is free software under the GNU General Public License, version 3
+or (at your option) any later version. See [LICENSE](LICENSE).

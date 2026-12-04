@@ -1,11 +1,12 @@
 # Builds the RetroProxy image for Intel/AMD (amd64) and ARM (arm64) and
 # publishes it to GitHub Container Registry as ghcr.io/<owner>/csstohtml.
-# Pushes to main publish :latest; tags like v1.2.0 also publish :1.2.0.
+# Pushes to main publish :latest; tags like v1.2.0 also publish :1.2.0;
+# pushes to claude/* branches publish a test tag named after the branch.
 name: Docker image
 
 on:
   push:
-    branches: [main]
+    branches: [main, "claude/**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -37,6 +38,7 @@ jobs:
           images: ghcr.io/${{ github.repository_owner }}/csstohtml
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
             type=semver,pattern={{version}}
             type=sha,format=short
 
@@ -49,3 +51,17 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Smoke test: run the Intel/AMD image just pushed, fetch a page through
+      # it, and report the image size.
+      - name: Smoke test
+        if: github.event_name != 'pull_request'
+        run: |
+          IMG=ghcr.io/${{ github.repository_owner }}/csstohtml:sha-${GITHUB_SHA::7}
+          docker run -d --name rp --shm-size=1g -p 8080:8080 "$IMG"
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
+          curl -sf -x http://127.0.0.1:8080 http://example.com/ -o page.html
+          grep -qi "<table" page.html
+          echo "Converted example.com: $(wc -c < page.html) bytes"
+          docker image inspect "$IMG" --format 'Image size: {{.Size}} bytes'
+          docker logs rp | tail -20

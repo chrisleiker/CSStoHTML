@@ -19,7 +19,10 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'test-results');
-const PORT = 8099;
+// PROXY_PORT=8080 tests a RetroProxy that is already running there (for
+// example the Docker container) instead of starting one from src/.
+const PORT = Number(process.env.PROXY_PORT || 8099);
+const EXTERNAL = Boolean(process.env.PROXY_PORT);
 const W = 1024; // a typical 2003 screen width
 const H = 1400; // how much of each page to capture
 
@@ -127,10 +130,12 @@ async function waitForProxy() {
 }
 
 fs.mkdirSync(path.join(OUT, 'raw'), { recursive: true });
-const proxy = spawn(process.execPath, [path.join(ROOT, 'src/server.js')], {
-  env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1' },
-  stdio: ['ignore', fs.openSync(path.join(OUT, 'proxy.log'), 'w'), 'inherit'],
-});
+const proxy = EXTERNAL
+  ? null
+  : spawn(process.execPath, [path.join(ROOT, 'src/server.js')], {
+      env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1' },
+      stdio: ['ignore', fs.openSync(path.join(OUT, 'proxy.log'), 'w'), 'inherit'],
+    });
 
 try {
   await waitForProxy();
@@ -150,6 +155,6 @@ try {
   await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]);
   console.log('Done. Comparisons are in', OUT);
 } finally {
-  proxy.kill('SIGKILL');
+  proxy?.kill('SIGKILL');
   process.exit(0);
 }
