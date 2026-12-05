@@ -5,16 +5,45 @@
 // WARNING: traffic between the old browser and this proxy is unencrypted.
 // Only run it on a network you trust.
 import http from 'node:http';
+import net from 'node:net';
 import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
-import { rewriteHtml } from './rewrite-html.js';
+import { rewriteHtml, rewriteHtmlRaw } from './rewrite-html.js';
 import { rewriteCssUrls, toClientUrl } from './urls.js';
 import { isBlocked } from './blocklist.js';
 import { renderToTables, getRaster } from './render.js';
+import { makeSiteLayout } from './sites.js';
+import { convertibleKind, mightBeMislabelled, sniffKind, convertImage } from './images.js';
 
-// LAYOUT=tables (default): rebuild pages as HTML 4 tables via headless Chromium.
-// LAYOUT=clean: only clean up the original HTML (step 1 behaviour).
-const LAYOUT = process.env.LAYOUT || 'tables';
+// Two ports, one per kind of browser:
+//  - PORT (8080) for Netscape 7 and other old browsers. LAYOUT=tables
+//    (default) rebuilds pages as HTML 4 tables via headless Chromium; clean
+//    only cleans up the original HTML; raw only points links back at the
+//    proxy and keeps scripts. WebP/AVIF/SVG files are re-encoded.
+//  - MODERN_PORT (8081) for modern browsers on old machines (PowerFox,
+//    TenFourFox...). Pages are passed through in raw mode with trackers
+//    blocked, and images are left alone. MODERN_PORT=0 turns it off.
+// SITE_LAYOUT / MODERN_SITE_LAYOUT pick a different mode per site,
+// e.g. "wikipedia.org=clean".
+const off = (v) => /^(0|off|false|no)$/i.test(v || '');
+const PROFILES = [
+  {
+    name: 'old browsers',
+    port: Number(process.env.PORT || 8080),
+    layout: makeSiteLayout(process.env.LAYOUT || 'tables', process.env.SITE_LAYOUT),
+    convertImages: !off(process.env.CONVERT_IMAGES || 'on'),
+    tunnel: false,
+    envPrefix: '',
+  },
+  {
+    name: 'modern browsers',
+    port: Number(process.env.MODERN_PORT ?? 8081),
+    layout: makeSiteLayout(process.env.MODERN_LAYOUT || 'raw', process.env.MODERN_SITE_LAYOUT),
+    convertImages: !off(process.env.MODERN_CONVERT_IMAGES || 'off'),
+    tunnel: true,
+    envPrefix: 'MODERN_',
+  },
+].filter((p) => p.port > 0);
 const MAX_RENDERS = Number(process.env.MAX_RENDERS || 4);
 
 // Converted pages are kept for a short while, so Back, Reload and several
@@ -69,7 +98,6 @@ function serveInternal(req, res) {
   res.end();
 }
 
-const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || '0.0.0.0';
 const TIMEOUT_MS = Number(process.env.TIMEOUT_MS || 30000);
 const UPSTREAM_UA =
@@ -123,7 +151,14 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 }
 
-function helpPage(req, res) {
+const MODE_TEXT = {
+  tables: '<b>rebuilt as tables</b>',
+  clean: '<b>cleaned</b> (scripts and trackers removed)',
+  raw: '<b>passed through as the site sent them</b>, with trackers blocked',
+};
+
+function helpPage(req, res, profile) {
+  const { layout: siteLayout } = profile;
   const u = new URL(req.url, 'http://x');
   const go = u.searchParams.get('url');
   if (go) {
@@ -131,17 +166,36 @@ function helpPage(req, res) {
     res.writeHead(302, { Location: target });
     return res.end();
   }
-  const host = req.headers.host || `this-computer:${PORT}`;
+  const host = escapeHtml((req.headers.host || 'this-computer').split(':')[0]);
+  const port = profile.port;
+  const others = PROFILES.filter((p) => p !== profile)
+    .map((p) => `<p>Port <tt>${p.port}</tt> on this computer is for ${p.name}.</p>`)
+    .join('');
+  const setup = profile.tunnel
+    ? `<p>This port is for <b>modern browsers on old machines</b> (PowerFox, TenFourFox and the like).
+In the browser's network settings choose <b>Manual proxy configuration</b> and set the <b>HTTP Proxy</b>
+to <tt>${host}</tt> port <tt>${port}</tt>. You can also set the <b>SSL/HTTPS proxy</b> to the same
+address and port: secure sites then go through untouched. Known tracker sites are still refused,
+but the pages themselves aren't cleaned, because they are encrypted.</p>
+<p>Pages typed as <tt>http://</tt> are fetched over HTTPS for you, with trackers blocked and images left as they are.</p>`
+    : `<p>To browse through it, open <b>Edit &gt; Preferences &gt; Advanced &gt; Proxies</b> in Netscape 7,
+choose <b>Manual proxy configuration</b>, and set <b>HTTP Proxy</b> to <tt>${host}</tt>
+port <tt>${port}</tt>. Leave the SSL proxy empty.</p>
+<p>Then type addresses starting with <tt>http://</tt> (for example <tt>http://en.wikipedia.org/</tt>).
+The proxy fetches the secure version for you.</p>`;
   sendPage(
     res,
     200,
     'RetroProxy is running',
-    `<p>To browse through it, open <b>Edit &gt; Preferences &gt; Advanced &gt; Proxies</b> in Netscape 7,
-choose <b>Manual proxy configuration</b>, and set <b>HTTP Proxy</b> to <tt>${escapeHtml(host.split(':')[0])}</tt>
-port <tt>${PORT}</tt>. Leave the SSL proxy empty.</p>
-<p>Then type addresses starting with <tt>http://</tt> (for example <tt>http://en.wikipedia.org/</tt>).
-The proxy fetches the secure version for you.</p>
-<form method="get" action="/"><input name="url" size="50"> <input type="submit" value="Go"></form>`
+    `${setup}
+<form method="get" action="/"><input name="url" size="50"> <input type="submit" value="Go"></form>
+<p>Pages are ${MODE_TEXT[siteLayout.fallback]}${
+      siteLayout.rules.length
+        ? ', except:</p><ul>' +
+          siteLayout.rules.map((r) => `<li><tt>${escapeHtml(r.domain)}</tt>: ${MODE_TEXT[r.mode]}</li>`).join('') +
+          '</ul>'
+        : '.</p>'
+    }${others}`
   );
 }
 
@@ -202,9 +256,10 @@ async function fetchUpstream(clientUrl, req, body) {
   return { res: await attempt(u.href), url: u.href };
 }
 
-async function handle(req, res) {
+async function handle(req, res, profile) {
+  const siteLayout = profile.layout;
   // Direct request to the proxy itself (not via proxy settings).
-  if (!/^https?:\/\//i.test(req.url)) return helpPage(req, res);
+  if (!/^https?:\/\//i.test(req.url)) return helpPage(req, res, profile);
 
   const clientUrl = req.url;
   if (/^http:\/\/retroproxy(:\d+)?\//i.test(clientUrl)) return serveInternal(req, res);
@@ -213,7 +268,8 @@ async function handle(req, res) {
     return res.end();
   }
 
-  const cacheKey = req.method === 'GET' ? clientUrl + '\n' + (req.headers.cookie || '') : null;
+  // Each port converts pages differently, so each has its own cache entries.
+  const cacheKey = req.method === 'GET' ? profile.port + '\n' + clientUrl + '\n' + (req.headers.cookie || '') : null;
   const cached = cacheKey && CACHE_TTL_MS > 0 && cacheGet(cacheKey);
   if (cached) {
     log('cache', clientUrl.slice(0, 100));
@@ -241,8 +297,9 @@ async function handle(req, res) {
 
   if (type.includes('text/html') || type.includes('application/xhtml')) {
     const bytes = new Uint8Array(await up.arrayBuffer());
+    const mode = siteLayout.modeFor(upstreamUrl);
     let html = null;
-    if (LAYOUT === 'tables' && up.status === 200) {
+    if (mode === 'tables' && up.status === 200) {
       try {
         const t0 = Date.now();
         const job = (cacheKey && inFlight.get(cacheKey)) ||
@@ -266,7 +323,10 @@ async function handle(req, res) {
         log('render failed, using cleaned HTML:', err.message.split('\n')[0]);
       }
     }
-    if (!html) html = rewriteHtml(decode(bytes, detectCharset(type, bytes)), upstreamUrl);
+    if (!html) {
+      const text = decode(bytes, detectCharset(type, bytes));
+      html = mode === 'raw' ? rewriteHtmlRaw(text, upstreamUrl) : rewriteHtml(text, upstreamUrl);
+    }
     headers['content-type'] = 'text/html; charset=utf-8';
     delete headers.etag;
     if (cacheKey && up.status === 200) {
@@ -283,34 +343,100 @@ async function handle(req, res) {
     return sendText(req, res, up.status, headers, css);
   }
 
-  // Scripts are never run, so don't bother sending them.
-  if (type.includes('javascript') || type.includes('ecmascript')) {
+  // Scripts are never run, so don't bother sending them, unless the page
+  // asking for them is on a site in raw mode.
+  const referer = req.headers.referer || '';
+  const rawPage = referer && siteLayout.modeFor(referer) === 'raw';
+  if ((type.includes('javascript') || type.includes('ecmascript')) && !rawPage) {
     await up.body.cancel();
     res.writeHead(204);
     return res.end();
+  }
+
+  // WebP, AVIF and SVG on their own (not inside a rebuilt page): Netscape
+  // can't show them, so re-encode them as JPEG or PNG.
+  let kind = up.status === 200 && profile.convertImages ? convertibleKind(type, upstreamUrl) : null;
+  if (!kind && up.status === 200 && profile.convertImages && mightBeMislabelled(type, Number(up.headers.get('content-length')))) {
+    kind = 'sniff';
+  }
+  if (kind) {
+    const bytes = new Uint8Array(await up.arrayBuffer());
+    if (kind === 'sniff') kind = sniffKind(bytes);
+    let out = null;
+    if (kind) {
+      try {
+        const t0 = Date.now();
+        const etag = up.headers.get('etag') || '';
+        out = await convertImage(bytes, kind, etag ? upstreamUrl + '\n' + etag : null);
+        log('image', kind, `-> ${out.type.slice(6)} ${out.w}x${out.h}`, out.cached ? 'cache' : `${Date.now() - t0}ms`, clientUrl.slice(0, 100));
+      } catch (err) {
+        log('image conversion failed, sending original:', err.message.split('\n')[0]);
+      }
+    }
+    if (out) {
+      for (const h of ['etag', 'last-modified', 'content-disposition', 'vary']) delete headers[h];
+      headers['content-type'] = out.type;
+      headers['content-length'] = out.buf.length;
+      res.writeHead(200, headers);
+      return res.end(out.buf);
+    }
+    headers['content-length'] = bytes.length;
+    res.writeHead(up.status, headers);
+    return res.end(bytes);
   }
 
   res.writeHead(up.status, headers);
   Readable.fromWeb(up.body).on('error', () => res.destroy()).pipe(res);
 }
 
-const server = http.createServer((req, res) => {
-  handle(req, res).catch((err) => {
-    log('ERROR', req.url, err.cause?.code || err.message);
-    if (res.headersSent) return res.destroy();
-    sendPage(
-      res,
-      502,
-      'Could not load this page',
-      `<p><tt>${escapeHtml(req.url)}</tt></p><p>${escapeHtml(err.cause?.code || err.message)}</p>`
-    );
+function startServer(profile) {
+  const server = http.createServer((req, res) => {
+    handle(req, res, profile).catch((err) => {
+      log('ERROR', req.url, err.cause?.code || err.message);
+      if (res.headersSent) return res.destroy();
+      sendPage(
+        res,
+        502,
+        'Could not load this page',
+        `<p><tt>${escapeHtml(req.url)}</tt></p><p>${escapeHtml(err.cause?.code || err.message)}</p>`
+      );
+    });
   });
-});
 
-// Netscape asks for CONNECT when you type https://. It can't speak modern TLS,
-// so tell the user to use http:// instead.
-server.on('connect', (req, socket) => {
-  socket.end('HTTP/1.1 405 Use http:// addresses with RetroProxy\r\nConnection: close\r\n\r\n');
-});
+  server.on('connect', (req, socket, head) => {
+    // Netscape asks for CONNECT when you type https://. It can't speak
+    // modern TLS, so tell the user to use http:// instead.
+    if (!profile.tunnel) {
+      log('CONNECT refused (use http:// on this port)', req.url);
+      socket.end('HTTP/1.1 405 Use http:// addresses with RetroProxy\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    // Modern browsers can: pass HTTPS through untouched, to port 443 only,
+    // and never to blocked tracker hosts.
+    const m = /^([a-z0-9.-]+):(\d+)$/i.exec(req.url || '');
+    if (!m || m[2] !== '443' || isBlocked(`https://${m[1]}/`)) {
+      log('CONNECT refused', req.url);
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const upstream = net.connect(443, m[1], () => {
+      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head?.length) upstream.write(head);
+      upstream.pipe(socket);
+      socket.pipe(upstream);
+    });
+    upstream.setTimeout(TIMEOUT_MS * 10, () => upstream.destroy());
+    upstream.on('error', () => socket.destroy());
+    socket.on('error', () => upstream.destroy());
+    log('CONNECT', m[1]);
+  });
 
-server.listen(PORT, HOST, () => log(`RetroProxy listening on http://${HOST}:${PORT}`));
+  server.listen(profile.port, HOST, () => {
+    const l = profile.layout;
+    log(`RetroProxy for ${profile.name} listening on http://${HOST}:${profile.port}, layout ${l.fallback}, images ${profile.convertImages ? 'converted' : 'unchanged'}`);
+    for (const r of l.rules) log(`  ${r.domain}: ${r.mode}`);
+    if (l.errors.length) log(`${profile.envPrefix}SITE_LAYOUT entries not understood (use domain=tables|clean|raw):`, l.errors.join(' '));
+  });
+}
+
+PROFILES.forEach(startServer);

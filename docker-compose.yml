@@ -6,7 +6,8 @@ services:
     image: retroproxy:latest   # or ghcr.io/chrisleiker/csstohtml:latest to skip building
     container_name: retroproxy
     ports:
-      - "${RP_PORT:-8080}:8080"   # RP_PORT=3128 docker compose up -d to use another port
+      - "${RP_PORT:-8080}:8080"   # Netscape 7 / old browsers. RP_PORT=3128 docker compose up -d to use another port
+      - "${RP_MODERN_PORT:-8081}:8081"   # modern browsers on old machines (PowerFox, TenFourFox)
     init: true          # reaps Chromium's child processes
     shm_size: "1gb"     # Chromium needs more shared memory than Docker's 64 MB default
     restart: unless-stopped
@@ -14,4 +15,6 @@ services:
       MAX_RENDERS: "4"
       CACHE_TTL: "120"
       # LAYOUT: clean       # skip the table rebuild
+      # SITE_LAYOUT: "en.wikipedia.org=clean, example.com=raw"   # per-site modes, port 8080
+      # MODERN_SITE_LAYOUT: "heavysite.example=clean"             # per-site modes, port 8081
       # PAGE_WIDTH: "1024"

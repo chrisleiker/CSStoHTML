@@ -15,7 +15,7 @@ const MAX_SCROLL = 12000;
 const JPEG_QUALITY = Number(process.env.JPEG_QUALITY || 70);
 
 let browserPromise = null;
-function browser() {
+export function browser() {
   if (!browserPromise) {
     const opts = process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {};
     browserPromise = chromium.launch(opts).catch((e) => {

@@ -15,7 +15,7 @@ Needs Node.js 20 or newer.
 
 ```sh
 npm install
-npm start            # listens on port 8080
+npm start            # listens on port 8080 (old browsers) and 8081 (modern browsers)
 PORT=3128 npm start  # or pick a port
 ```
 
@@ -38,7 +38,7 @@ Without Compose, using the ready-made image (works on Intel/AMD and 64-bit ARM,
 including Apple Silicon Macs):
 
 ```sh
-docker run -d --name retroproxy --init --shm-size=1g -p 8080:8080 \
+docker run -d --name retroproxy --init --shm-size=1g -p 8080:8080 -p 8081:8081 \
   --restart unless-stopped ghcr.io/chrisleiker/csstohtml:latest
 ```
 
@@ -75,6 +75,28 @@ The app needs no storage: converted pages are cached in memory. Lower
    The proxy fetches the secure `https://` version for you.
 
 Opening `http://<proxy-ip>:8080/` directly shows a help page with an address box.
+
+## Two ports: old browsers and modern browsers on old machines
+
+RetroProxy listens on two ports, so Netscape 7 and a modern browser on an
+old machine (PowerFox, TenFourFox) can share one proxy.
+
+| Port | For | Pages | WebP/AVIF/SVG |
+|------|-----|-------|---------------|
+| `8080` (`PORT`) | Netscape 7 and other old browsers | rebuilt as tables (`LAYOUT`, `SITE_LAYOUT`) | converted to JPEG/PNG |
+| `8081` (`MODERN_PORT`) | modern browsers on old machines | the site's own page and scripts, with trackers blocked (`MODERN_LAYOUT`, default `raw`; `MODERN_SITE_LAYOUT`) | left alone (`MODERN_CONVERT_IMAGES=on` to convert) |
+
+In PowerFox: **Settings > Network Settings > Manual proxy configuration**,
+**HTTP Proxy** the proxy's address, port 8081. Leave the HTTPS proxy empty
+to let PowerFox open `https://` addresses itself, or set it to the same
+address and port to send them through the proxy too: those are passed
+through untouched (no tracker blocking, since they are encrypted) except
+that tracker hosts are refused. Type `http://` addresses to get tracker
+blocking, or set `clean` for heavy sites in `MODERN_SITE_LAYOUT` so a slow
+machine doesn't have to run their scripts.
+
+The two ports keep separate page caches. Set `MODERN_PORT=0` to turn the
+second port off.
 
 ## What step 1 does
 
@@ -130,6 +152,37 @@ Opening `http://<proxy-ip>:8080/` directly shows a help page with an address box
 
 Set `LAYOUT=clean` to skip the table rebuild and only clean up the HTML.
 
+## Per-site settings
+
+`SITE_LAYOUT` picks how each site is converted, overriding `LAYOUT`:
+
+```sh
+SITE_LAYOUT="en.wikipedia.org=clean, oldsite.example=raw, news.ycombinator.com=tables"
+```
+
+| Mode     | What Netscape gets |
+|----------|--------------------|
+| `tables` | the page rebuilt as HTML 4 tables in headless Chromium (the default) |
+| `clean`  | the site's own HTML with scripts, trackers and event handlers removed |
+| `raw`    | the site's own HTML and scripts untouched, except that every link, image, script and form goes through the proxy (`https://` becomes `http://`) |
+
+A rule for `example.com` covers `www.example.com` and every other subdomain,
+and the most specific rule wins. Use `clean` for simple sites the table
+rebuild handles badly, and `raw` for old-style sites that already work in
+Netscape 7 or that need their scripts. Opening the proxy's own address
+(`http://<proxy-ip>:8080/`) lists the rules in use, and the log shows any
+entry it didn't understand.
+
+## Images opened on their own
+
+Netscape 7 can't show WebP, AVIF or SVG. Inside a page rebuilt as tables
+those are already redrawn; any other time one passes through the proxy (you
+open it directly, follow a link to it, or a `clean`/`raw` page uses it) it is
+re-encoded: JPEG for opaque pictures, PNG for ones with transparency and for
+SVG. Pictures larger than `MAX_IMAGE_DIM` (1600 px) on their longest side are
+scaled down. Files labelled as JPEG or PNG but really WebP or AVIF are caught
+by their first bytes. If an image can't be decoded, the original is sent.
+
 ## Screenshot test
 
 ```sh
@@ -147,17 +200,24 @@ RetroProxy output with JavaScript off, and the same with CSS off too.
 
 | Variable      | Default    | Meaning                                     |
 |---------------|------------|---------------------------------------------|
-| `PORT`        | `8080`     | Port to listen on                           |
+| `PORT`        | `8080`     | Port for Netscape 7 and other old browsers  |
+| `MODERN_PORT` | `8081`     | Port for modern browsers on old machines (0 = off) |
+| `MODERN_LAYOUT` | `raw`    | Mode for sites without a `MODERN_SITE_LAYOUT` rule |
+| `MODERN_SITE_LAYOUT` | (none) | Per-site modes on the modern port       |
+| `MODERN_CONVERT_IMAGES` | `off` | `on` converts WebP, AVIF and SVG on the modern port too |
 | `HOST`        | `0.0.0.0`  | Interface to listen on                      |
 | `TIMEOUT_MS`  | `30000`    | Upstream request timeout                    |
 | `UPSTREAM_UA` | modern Chrome | User-Agent sent to websites              |
-| `LAYOUT`      | `tables`   | `tables` rebuilds pages as tables; `clean` only cleans HTML |
+| `LAYOUT`      | `tables`   | Mode for sites without a `SITE_LAYOUT` rule: `tables`, `clean` or `raw` |
 | `PAGE_WIDTH`  | `1024`     | Width of the rebuilt page in pixels          |
 | `MAX_RENDERS` | `4`        | Pages converted at the same time             |
 | `CACHE_TTL`   | `120`      | Seconds to keep converted pages (0 = off)    |
 | `MAX_RASTERS` | `200`      | Images re-encoded per page                   |
 | `JPEG_QUALITY` | `70`      | Quality of re-encoded photos                 |
 | `CHROMIUM_PATH` | (Playwright's) | Use a different Chromium binary      |
+| `SITE_LAYOUT` | (none)    | Per-site modes, e.g. `wikipedia.org=clean, example.com=raw` (see above) |
+| `CONVERT_IMAGES` | `on`   | `off` sends WebP, AVIF and SVG files unchanged (old-browser port) |
+| `MAX_IMAGE_DIM` | `1600`  | Longest side of a converted image, in pixels |
 | `MAX_GAP`     | `48`       | Tallest empty gap kept between rows (px); taller gaps are usually removed ads |
 | `RP_DEBUG`    | (off)      | Folder to save what was measured on each page; read it with `node tools/debug-summary.mjs <file>` |
 
