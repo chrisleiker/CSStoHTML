@@ -6,7 +6,6 @@
 import { createHash } from 'node:crypto';
 import { browser } from './render.js';
 
-const ENABLED = !/^(0|off|false|no)$/i.test(process.env.CONVERT_IMAGES || 'on');
 const MAX_DIM = Number(process.env.MAX_IMAGE_DIM || 1600);
 const JPEG_QUALITY = Number(process.env.JPEG_QUALITY || 70);
 const MAX_INPUT = 15 * 1024 * 1024;
@@ -16,7 +15,6 @@ const CACHE_BYTES = 64 * 1024 * 1024;
 // What kind of image is this, from its Content-Type or, when a server
 // labels it vaguely (application/octet-stream), from its first bytes.
 export function convertibleKind(contentType, url = '') {
-  if (!ENABLED) return null;
   const t = (contentType || '').split(';')[0].trim().toLowerCase();
   if (t === 'image/webp') return 'webp';
   if (t === 'image/avif') return 'avif';
@@ -31,7 +29,7 @@ export function convertibleKind(contentType, url = '') {
 // Some servers send WebP or AVIF labelled as JPEG or PNG; those are
 // checked by their first bytes.
 export function mightBeMislabelled(contentType, length) {
-  return ENABLED && /^image\//i.test(contentType || '') && !(length > MAX_INPUT);
+  return /^image\//i.test(contentType || '') && !(length > MAX_INPUT);
 }
 
 export function sniffKind(bytes) {

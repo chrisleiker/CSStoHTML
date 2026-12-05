@@ -36,13 +36,15 @@ WORKDIR /app
 ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     PORT=8080 \
+    MODERN_PORT=8081 \
     HOST=0.0.0.0
 COPY --from=build /ms-playwright /ms-playwright
 COPY --from=build /app/node_modules ./node_modules
 COPY --chmod=644 package.json ./
 COPY --chmod=755 src ./src
 
-EXPOSE 8080
+# 8080: Netscape 7 and other old browsers. 8081: modern browsers on old machines.
+EXPOSE 8080 8081
 # Run as the image's unprivileged "node" user, not root.
 USER node
 

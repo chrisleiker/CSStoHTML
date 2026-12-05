@@ -1,19 +1,22 @@
 # TrueNAS SCALE 24.10 or later: Apps > Discover Apps > Custom App >
 # Install via YAML, then paste this file. Netscape's HTTP proxy is then
-# the NAS's IP address, port 8080.
+# the NAS's IP address, port 8080. Modern browsers on old machines
+# (PowerFox, TenFourFox) use port 8081 instead.
 services:
   retroproxy:
     image: ghcr.io/chrisleiker/csstohtml:latest
     container_name: retroproxy
     ports:
-      - "8080:8080"       # change the left number if 8080 is taken on the NAS
+      - "8080:8080"       # Netscape 7 / old browsers; change the left number if 8080 is taken on the NAS
+      - "8081:8081"       # modern browsers on old machines (PowerFox, TenFourFox)
     init: true            # reaps Chromium's child processes
     shm_size: "1gb"       # Chromium needs more shared memory than Docker's 64 MB default
     restart: unless-stopped
     environment:
       MAX_RENDERS: "4"    # pages converted at once; use 2 on a small NAS
       CACHE_TTL: "120"
-      # SITE_LAYOUT: "en.wikipedia.org=clean, example.com=raw"   # per-site modes: tables, clean or raw
+      # SITE_LAYOUT: "en.wikipedia.org=clean, example.com=raw"   # per-site modes on 8080: tables, clean or raw
+      # MODERN_SITE_LAYOUT: "heavysite.example=clean"             # per-site modes on 8081 (default raw)
     deploy:
       resources:
         limits:
