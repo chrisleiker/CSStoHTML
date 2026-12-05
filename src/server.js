@@ -151,6 +151,12 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 }
 
+const MODE_TEXT = {
+  tables: '<b>rebuilt as tables</b>',
+  clean: '<b>cleaned</b> (scripts and trackers removed)',
+  raw: '<b>passed through as the site sent them</b>, with trackers blocked',
+};
+
 function helpPage(req, res, profile) {
   const { layout: siteLayout } = profile;
   const u = new URL(req.url, 'http://x');
@@ -169,7 +175,8 @@ function helpPage(req, res, profile) {
     ? `<p>This port is for <b>modern browsers on old machines</b> (PowerFox, TenFourFox and the like).
 In the browser's network settings choose <b>Manual proxy configuration</b> and set the <b>HTTP Proxy</b>
 to <tt>${host}</tt> port <tt>${port}</tt>. You can also set the <b>SSL/HTTPS proxy</b> to the same
-address and port: secure sites then go through untouched, without tracker blocking.</p>
+address and port: secure sites then go through untouched. Known tracker sites are still refused,
+but the pages themselves aren't cleaned, because they are encrypted.</p>
 <p>Pages typed as <tt>http://</tt> are fetched over HTTPS for you, with trackers blocked and images left as they are.</p>`
     : `<p>To browse through it, open <b>Edit &gt; Preferences &gt; Advanced &gt; Proxies</b> in Netscape 7,
 choose <b>Manual proxy configuration</b>, and set <b>HTTP Proxy</b> to <tt>${host}</tt>
@@ -182,10 +189,10 @@ The proxy fetches the secure version for you.</p>`;
     'RetroProxy is running',
     `${setup}
 <form method="get" action="/"><input name="url" size="50"> <input type="submit" value="Go"></form>
-<p>Pages are converted as <b>${siteLayout.fallback}</b>${
+<p>Pages are ${MODE_TEXT[siteLayout.fallback]}${
       siteLayout.rules.length
         ? ', except:</p><ul>' +
-          siteLayout.rules.map((r) => `<li><tt>${escapeHtml(r.domain)}</tt>: ${r.mode}</li>`).join('') +
+          siteLayout.rules.map((r) => `<li><tt>${escapeHtml(r.domain)}</tt>: ${MODE_TEXT[r.mode]}</li>`).join('') +
           '</ul>'
         : '.</p>'
     }${others}`
@@ -400,6 +407,7 @@ function startServer(profile) {
     // Netscape asks for CONNECT when you type https://. It can't speak
     // modern TLS, so tell the user to use http:// instead.
     if (!profile.tunnel) {
+      log('CONNECT refused (use http:// on this port)', req.url);
       socket.end('HTTP/1.1 405 Use http:// addresses with RetroProxy\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -407,6 +415,7 @@ function startServer(profile) {
     // and never to blocked tracker hosts.
     const m = /^([a-z0-9.-]+):(\d+)$/i.exec(req.url || '');
     if (!m || m[2] !== '443' || isBlocked(`https://${m[1]}/`)) {
+      log('CONNECT refused', req.url);
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
