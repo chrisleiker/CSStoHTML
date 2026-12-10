@@ -12,6 +12,9 @@ services:
     init: true            # reaps Chromium's child processes
     shm_size: "1gb"       # Chromium needs more shared memory than Docker's 64 MB default
     restart: unless-stopped
+    dns:                  # DNS servers used to look up websites; put your own here (e.g. a Pi-hole)
+      - "1.1.1.1"
+      - "1.0.0.1"         # backup, used if the first doesn't answer
     environment:
       MAX_RENDERS: "4"    # pages converted at once; use 2 on a small NAS
       CACHE_TTL: "120"

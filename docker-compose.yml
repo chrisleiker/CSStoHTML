@@ -11,6 +11,13 @@ services:
     init: true          # reaps Chromium's child processes
     shm_size: "1gb"     # Chromium needs more shared memory than Docker's 64 MB default
     restart: unless-stopped
+    # DNS servers the container uses to look up websites (Node and Chromium
+    # both use these). Pick your own, e.g. a Pi-hole or router:
+    #   DNS_SERVER=192.168.1.53 docker compose up -d
+    # or put DNS_SERVER=192.168.1.53 in a .env file next to this one.
+    dns:
+      - "${DNS_SERVER:-1.1.1.1}"
+      - "${DNS_SERVER_2:-1.0.0.1}"   # backup, used if the first doesn't answer
     environment:
       MAX_RENDERS: "4"
       CACHE_TTL: "120"

@@ -39,10 +39,27 @@ including Apple Silicon Macs):
 
 ```sh
 docker run -d --name retroproxy --init --shm-size=1g -p 8080:8080 -p 8081:8081 \
-  --restart unless-stopped ghcr.io/chrisleiker/csstohtml:latest
+  --dns 1.1.1.1 --restart unless-stopped ghcr.io/chrisleiker/csstohtml:latest
 ```
 
 Or build it yourself: `docker build -t retroproxy .`
+
+### Choose the DNS server
+
+The container looks up websites through its own DNS servers, not whatever the
+host happens to use. With Compose it uses `1.1.1.1` (backup `1.0.0.1`) unless
+you set `DNS_SERVER` (and optionally `DNS_SERVER_2`):
+
+```sh
+DNS_SERVER=192.168.1.53 docker compose up -d
+```
+
+or put the same line (`DNS_SERVER=192.168.1.53`) in a `.env` file next to
+`docker-compose.yml` so it sticks. With `docker run`, change `--dns 1.1.1.1`
+(repeat `--dns` for a backup). On TrueNAS, edit the `dns:` lines in
+`truenas-app.yaml`. Both the proxy and its Chromium use this server, so a
+Pi-hole or an internal DNS that blocks ads or resolves LAN names works here.
+Check it with `docker exec retroproxy getent hosts example.com`.
 
 The image is built for both `linux/amd64` and `linux/arm64` by GitHub
 Actions (`.github/workflows/docker.yml`) on every push to `main`. Tag a
