@@ -81,8 +81,33 @@ async function withRenderSlot(fn) {
 // 1x1 transparent GIF, the classic table-layout spacer.
 const SPACER_GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 
+// The proxy's own files (spacer GIF and rendered image crops) live under the
+// made-up host "retroproxy". Some browsers don't ask for that name as is:
+// Mozilla's URL fixup turns a one-word host into www.<name>.com when a load
+// fails, and a browser that skips the proxy for one-word hosts may reach us
+// directly, with only a path. All of those still mean our own files.
+const INTERNAL_HOSTS = new Set(['retroproxy', 'www.retroproxy', 'retroproxy.com', 'www.retroproxy.com']);
+const INTERNAL_PATH = /^\/(s\.gif|r\/[\w-]+\.(png|jpg))$/;
+export function isInternalPath(path) {
+  return INTERNAL_PATH.test(path);
+}
+export function isInternalUrl(clientUrl) {
+  let u;
+  try {
+    u = new URL(clientUrl);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'http:') return false;
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
+  // Bare "retroproxy" is never a real site, so everything there is ours.
+  // retroproxy.com is a real domain: only take our own paths from it.
+  if (host === 'retroproxy') return true;
+  return INTERNAL_HOSTS.has(host) && isInternalPath(u.pathname);
+}
+
 function serveInternal(req, res) {
-  const path = new URL(req.url).pathname;
+  const path = new URL(req.url, 'http://retroproxy').pathname;
   if (path === '/s.gif') {
     res.writeHead(200, { 'Content-Type': 'image/gif', 'Content-Length': SPACER_GIF.length, 'Cache-Control': 'max-age=31536000' });
     return res.end(SPACER_GIF);
@@ -259,10 +284,15 @@ async function fetchUpstream(clientUrl, req, body) {
 async function handle(req, res, profile) {
   const siteLayout = profile.layout;
   // Direct request to the proxy itself (not via proxy settings).
-  if (!/^https?:\/\//i.test(req.url)) return helpPage(req, res, profile);
+  // A browser that skips the proxy for "retroproxy" may still reach us
+  // directly for an image, with only a path.
+  if (!/^https?:\/\//i.test(req.url)) {
+    if (isInternalPath(req.url.split('?')[0])) return serveInternal(req, res);
+    return helpPage(req, res, profile);
+  }
 
   const clientUrl = req.url;
-  if (/^http:\/\/retroproxy(:\d+)?\//i.test(clientUrl)) return serveInternal(req, res);
+  if (isInternalUrl(clientUrl)) return serveInternal(req, res);
   if (isBlocked(clientUrl.replace(/^http:/, 'https:'))) {
     res.writeHead(204);
     return res.end();
