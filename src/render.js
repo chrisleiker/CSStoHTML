@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractPage } from './extract.js';
-import { buildPage, findBands } from './tables.js';
+import { buildPage, findBands, OWN } from './tables.js';
 import { isBlocked } from './blocklist.js';
 
 const VIEWPORT = { width: Number(process.env.PAGE_WIDTH || 1024), height: 768 };
@@ -27,7 +27,8 @@ export function browser() {
 }
 
 // Screenshots of SVG icons, canvas, CSS backgrounds, WebP/AVIF and
-// oversized images, served to Netscape at http://retroproxy/r/<id>.png|.jpg
+// oversized images, served to the browser at /__retroproxy/r/<id>.png|.jpg
+// on the page's own site
 const rasterCache = new Map();
 const RASTER_LIMIT = 3000;
 export function getRaster(id) {
@@ -235,7 +236,7 @@ export async function renderToTables({ url, body, contentType, cookieHeader, use
     }
     let html = buildPage(data, ids.flat);
     html = html.replace(/<img ([^>]*?)src="RP-RASTER:([rb]\d+)"([^>]*)>/g, (m, pre, rid, rest) =>
-      ids.has(rid) ? `<img ${pre}src="http://retroproxy/r/${ids.get(rid)}"${rest}>` : ''
+      ids.has(rid) ? `<img ${pre}src="${OWN}r/${ids.get(rid)}"${rest}>` : ''
     );
     return toHttpAttrs(html);
   } finally {

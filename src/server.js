@@ -13,7 +13,8 @@ import { rewriteCssUrls, toClientUrl } from './urls.js';
 import { isBlocked } from './blocklist.js';
 import { renderToTables, getRaster } from './render.js';
 import { makeSiteLayout } from './sites.js';
-import { convertibleKind, mightBeMislabelled, sniffKind, convertImage } from './images.js';
+import { convertibleKind, worthChecking, inspectImage, conversionReason, convertImage, IMAGE_TYPES } from './images.js';
+import { serveImageTest, isImageTestPath } from './image-test.js';
 
 // Two ports, one per kind of browser:
 //  - PORT (8080) for Netscape 7 and other old browsers. LAYOUT=tables
@@ -81,8 +82,39 @@ async function withRenderSlot(fn) {
 // 1x1 transparent GIF, the classic table-layout spacer.
 const SPACER_GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 
-function serveInternal(req, res) {
-  const path = new URL(req.url).pathname;
+// The proxy's own files (spacer GIF and rendered image crops) live under the
+// made-up host "retroproxy". Some browsers don't ask for that name as is:
+// Mozilla's URL fixup turns a one-word host into www.<name>.com when a load
+// fails, and a browser that skips the proxy for one-word hosts may reach us
+// directly, with only a path. All of those still mean our own files.
+const INTERNAL_HOSTS = new Set(['retroproxy', 'www.retroproxy', 'retroproxy.com', 'www.retroproxy.com']);
+const INTERNAL_PATH = /^\/(s\.gif|r\/[\w-]+\.(png|jpg))$/;
+export function isInternalPath(path) {
+  return INTERNAL_PATH.test(path) || isImageTestPath(path);
+}
+// The same files under any site, e.g. http://www.bbc.com/__retroproxy/r/<id>.png
+export const OWN_PREFIX = '/__retroproxy/';
+function ownPath(path) {
+  if (path.startsWith(OWN_PREFIX)) path = path.slice(OWN_PREFIX.length - 1);
+  return isInternalPath(path) ? path : null;
+}
+export function isInternalUrl(clientUrl) {
+  let u;
+  try {
+    u = new URL(clientUrl);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'http:') return false;
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
+  // Bare "retroproxy" is never a real site, so everything there is ours.
+  // retroproxy.com is a real domain: only take our own paths from it.
+  if (host === 'retroproxy') return true;
+  return INTERNAL_HOSTS.has(host) && isInternalPath(u.pathname);
+}
+
+function serveInternal(req, res, path) {
+  if (isImageTestPath(path)) return serveImageTest(req, res, path);
   if (path === '/s.gif') {
     res.writeHead(200, { 'Content-Type': 'image/gif', 'Content-Length': SPACER_GIF.length, 'Cache-Control': 'max-age=31536000' });
     return res.end(SPACER_GIF);
@@ -189,6 +221,7 @@ The proxy fetches the secure version for you.</p>`;
     'RetroProxy is running',
     `${setup}
 <form method="get" action="/"><input name="url" size="50"> <input type="submit" value="Go"></form>
+<p>Pictures missing? Open the <a href="/test">image test page</a> to see which kinds of picture this browser can show.</p>
 <p>Pages are ${MODE_TEXT[siteLayout.fallback]}${
       siteLayout.rules.length
         ? ', except:</p><ul>' +
@@ -230,10 +263,21 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
-async function fetchUpstream(clientUrl, req, body) {
+// Old browsers ask for images with "*/*" in their Accept header, and some
+// image CDNs answer that (or our Chrome user agent) with WebP or AVIF. Ask
+// for the formats they can draw instead, so most images need no converting.
+const OLD_IMAGE_ACCEPT = 'image/jpeg,image/png,image/gif;q=0.9,*/*;q=0.5';
+function looksLikeImageRequest(req, url) {
+  const accept = req.headers.accept || '';
+  if (/text\/html|text\/css|javascript/i.test(accept)) return false;
+  return /image\//i.test(accept) || /\.(jpe?g|png|gif|webp|avif)(?:$|[?#])/i.test(new URL(url).pathname);
+}
+
+async function fetchUpstream(clientUrl, req, body, profile) {
   const u = new URL(clientUrl);
   const headers = { 'user-agent': UPSTREAM_UA };
   for (const h of FORWARD_REQ_HEADERS) if (req.headers[h]) headers[h] = req.headers[h];
+  if (profile.convertImages && looksLikeImageRequest(req, clientUrl)) headers.accept = OLD_IMAGE_ACCEPT;
   if (req.headers.referer) headers.referer = req.headers.referer.replace(/^http:/, 'https:');
   if (req.method === 'POST') headers.origin = `https://${u.host}`;
 
@@ -259,10 +303,24 @@ async function fetchUpstream(clientUrl, req, body) {
 async function handle(req, res, profile) {
   const siteLayout = profile.layout;
   // Direct request to the proxy itself (not via proxy settings).
-  if (!/^https?:\/\//i.test(req.url)) return helpPage(req, res, profile);
+  // A browser that skips the proxy for "retroproxy" may still reach us
+  // directly for an image, with only a path.
+  if (!/^https?:\/\//i.test(req.url)) {
+    const path = ownPath(new URL(req.url, 'http://retroproxy').pathname);
+    if (path) return serveInternal(req, res, path);
+    return helpPage(req, res, profile);
+  }
 
   const clientUrl = req.url;
-  if (/^http:\/\/retroproxy(:\d+)?\//i.test(clientUrl)) return serveInternal(req, res);
+  if (isInternalUrl(clientUrl)) return serveInternal(req, res, new URL(clientUrl).pathname);
+  // Rebuilt pages load the proxy's own files from their own site, under
+  // /__retroproxy/, so the browser asks for them exactly the way it asked
+  // for the page (see render.js).
+  const sitePath = new URL(clientUrl).pathname;
+  if (sitePath.startsWith(OWN_PREFIX)) {
+    const path = ownPath(sitePath);
+    if (path) return serveInternal(req, res, path);
+  }
   if (isBlocked(clientUrl.replace(/^http:/, 'https:'))) {
     res.writeHead(204);
     return res.end();
@@ -277,7 +335,7 @@ async function handle(req, res, profile) {
   }
 
   const body = await readBody(req);
-  const { res: up, url: upstreamUrl } = await fetchUpstream(clientUrl, req, body);
+  const { res: up, url: upstreamUrl } = await fetchUpstream(clientUrl, req, body, profile);
   const type = (up.headers.get('content-type') || '').toLowerCase();
   log(req.method, up.status, clientUrl.slice(0, 120));
 
@@ -353,22 +411,21 @@ async function handle(req, res, profile) {
     return res.end();
   }
 
-  // WebP, AVIF and SVG on their own (not inside a rebuilt page): Netscape
-  // can't show them, so re-encode them as JPEG or PNG.
-  let kind = up.status === 200 && profile.convertImages ? convertibleKind(type, upstreamUrl) : null;
-  if (!kind && up.status === 200 && profile.convertImages && mightBeMislabelled(type, Number(up.headers.get('content-length')))) {
-    kind = 'sniff';
-  }
-  if (kind) {
+  // Images on their own (not inside a rebuilt page): read the first bytes
+  // to see what they really are, and re-encode the ones old browsers can't
+  // draw (WebP, AVIF, SVG, CMYK JPEG, huge pictures) as JPEG or PNG.
+  const length = Number(up.headers.get('content-length'));
+  if (up.status === 200 && profile.convertImages && (convertibleKind(type, upstreamUrl) || worthChecking(type, length))) {
     const bytes = new Uint8Array(await up.arrayBuffer());
-    if (kind === 'sniff') kind = sniffKind(bytes);
+    const info = inspectImage(bytes);
+    const reason = conversionReason(info);
     let out = null;
-    if (kind) {
+    if (reason) {
       try {
         const t0 = Date.now();
         const etag = up.headers.get('etag') || '';
-        out = await convertImage(bytes, kind, etag ? upstreamUrl + '\n' + etag : null);
-        log('image', kind, `-> ${out.type.slice(6)} ${out.w}x${out.h}`, out.cached ? 'cache' : `${Date.now() - t0}ms`, clientUrl.slice(0, 100));
+        out = await convertImage(bytes, info.format, etag ? upstreamUrl + '\n' + etag : null);
+        log('image', reason, `${info.format}${info.w ? ` ${info.w}x${info.h}` : ""} -> ${out.type.slice(6)} ${out.w}x${out.h}`, out.cached ? 'cache' : `${Date.now() - t0}ms`, clientUrl.slice(0, 100));
       } catch (err) {
         log('image conversion failed, sending original:', err.message.split('\n')[0]);
       }
@@ -380,6 +437,9 @@ async function handle(req, res, profile) {
       res.writeHead(200, headers);
       return res.end(out.buf);
     }
+    // Label it with what it really is: old browsers trust the label more
+    // than modern ones do.
+    if (info.format && IMAGE_TYPES[info.format]) headers['content-type'] = IMAGE_TYPES[info.format];
     headers['content-length'] = bytes.length;
     res.writeHead(up.status, headers);
     return res.end(bytes);
