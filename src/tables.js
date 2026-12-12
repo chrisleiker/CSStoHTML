@@ -2,7 +2,12 @@
 // XY-cut): split the page into horizontal bands wherever there is a clear
 // gap, split each band into columns the same way, and repeat. The result
 // needs no CSS at all, which is what Netscape 7 (and the 2003 web) used.
-export const SPACER = 'http://retroproxy/s.gif';
+// The proxy's own files are linked from the page's own site (root-relative),
+// so the browser fetches them exactly as it fetched the page. A made-up host
+// such as http://retroproxy/ broke in Mozilla 1.3, whose URL fixup turned it
+// into www.retroproxy.com.
+export const OWN = '/__retroproxy/';
+export const SPACER = OWN + 's.gif';
 const MAX_GAP = Number(process.env.MAX_GAP || 48);
 
 const spacer = (w, h) => `<img src="${SPACER}" width="${Math.max(1, w)}" height="${Math.max(1, h)}" border="0" alt="">`;

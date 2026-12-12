@@ -76,6 +76,17 @@ The app needs no storage: converted pages are cached in memory. Lower
 
 Opening `http://<proxy-ip>:8080/` directly shows a help page with an address box.
 
+## Set up Mozilla 1.x (for example Mozilla 1.3.1 on Mac OS 9)
+
+Same as Netscape 7: **Edit > Preferences > Advanced > Proxies**, **Manual
+proxy configuration**, **HTTP Proxy** = the proxy's IP address, port 8080,
+SSL proxy empty. Mozilla 1.x and Netscape 7 share the same engine (Gecko
+1.0 to 1.4), so pages come out the same.
+
+Pictures missing? Open `http://<proxy-ip>:8080/test` (or `http://retroproxy/test`
+through the proxy). It shows one small sample of each image format; the rows
+that come out broken say what the browser can't decode.
+
 ## Two ports: old browsers and modern browsers on old machines
 
 RetroProxy listens on two ports, so Netscape 7 and a modern browser on an
@@ -120,7 +131,10 @@ second port off.
   JavaScript, just `<table>`, `<font>`, `<b>`, `<a>`, `<img>` and forms.
 - Coloured boxes (header bars, cards, sidebars) become `bgcolor` cells.
 - SVG icons, canvas, CSS background images and WebP/AVIF images are turned into
-  PNG screenshots served from `http://retroproxy/r/...`.
+  PNG or JPEG screenshots served from `/__retroproxy/r/...` on the page's own
+  site, so the browser asks for them through the proxy exactly as it asked for
+  the page. (They used to come from a made-up host, `http://retroproxy/`,
+  which Mozilla 1.3 rewrote to `www.retroproxy.com` and then couldn't load.)
 - Cookie banners and other fixed overlays are dropped.
 - If rendering fails, the proxy falls back to the cleaned original HTML.
 
@@ -175,13 +189,21 @@ entry it didn't understand.
 
 ## Images opened on their own
 
-Netscape 7 can't show WebP, AVIF or SVG. Inside a page rebuilt as tables
-those are already redrawn; any other time one passes through the proxy (you
-open it directly, follow a link to it, or a `clean`/`raw` page uses it) it is
-re-encoded: JPEG for opaque pictures, PNG for ones with transparency and for
-SVG. Pictures larger than `MAX_IMAGE_DIM` (1600 px) on their longest side are
-scaled down. Files labelled as JPEG or PNG but really WebP or AVIF are caught
-by their first bytes. If an image can't be decoded, the original is sent.
+Netscape 7 and Mozilla 1.x can't show WebP, AVIF, SVG or CMYK JPEG (common in
+photos from print sources). Inside a page rebuilt as tables those are already
+redrawn; any other time one passes through the proxy (you open it directly,
+follow a link to it, or a `clean`/`raw` page uses it) it is re-encoded: JPEG
+for opaque pictures, PNG for ones with transparency and for SVG. JPEGs and
+PNGs larger than `MAX_IMAGE_DIM` (1600 px) on their longest side are scaled
+down too: a 4000 x 3000 photo takes 48 MB of memory to draw, more than Mozilla
+on Mac OS 9 usually has. GIFs are left alone so animations keep working.
+
+Every image is identified by its first bytes, not its label, so WebP or AVIF
+sent as `image/jpeg` is caught, and images sent as `application/octet-stream`
+get their proper type. When the old browser asks for an image, the proxy asks
+the site for JPEG, PNG or GIF rather than passing on the browser's `*/*`,
+so image CDNs that pick a format by the `Accept` header send one that needs no
+converting. If an image can't be decoded, the original is sent.
 
 ## Screenshot test
 
@@ -216,8 +238,9 @@ RetroProxy output with JavaScript off, and the same with CSS off too.
 | `JPEG_QUALITY` | `70`      | Quality of re-encoded photos                 |
 | `CHROMIUM_PATH` | (Playwright's) | Use a different Chromium binary      |
 | `SITE_LAYOUT` | (none)    | Per-site modes, e.g. `wikipedia.org=clean, example.com=raw` (see above) |
-| `CONVERT_IMAGES` | `on`   | `off` sends WebP, AVIF and SVG files unchanged (old-browser port) |
-| `MAX_IMAGE_DIM` | `1600`  | Longest side of a converted image, in pixels |
+| `CONVERT_IMAGES` | `on`   | `off` sends every image unchanged (old-browser port) |
+| `MAX_IMAGE_DIM` | `1600`  | Longest side of a converted image, in pixels; larger JPEGs and PNGs are scaled down |
+| `BASELINE_JPEG` | `off`   | `on` also re-encodes progressive JPEGs as baseline, for browsers that can't draw them |
 | `MAX_GAP`     | `48`       | Tallest empty gap kept between rows (px); taller gaps are usually removed ads |
 | `RP_DEBUG`    | (off)      | Folder to save what was measured on each page; read it with `node tools/debug-summary.mjs <file>` |
 
