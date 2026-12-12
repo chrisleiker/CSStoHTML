@@ -4,3 +4,4 @@ test-results-tables
 tools
 .git
 *.log
+.env

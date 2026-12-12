@@ -3,3 +3,4 @@ test-results/
 test-results-tables/
 *.log
 .DS_Store
+.env
